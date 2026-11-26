@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.FileProviders;
 using NestDeck.Cast.Models;
 using NestDeck.Cast.Services;
 using NestDeck.Core.Models;
@@ -9,7 +10,37 @@ using NestDeck.Core.Storage;
 using NestDeck.Platform;
 using NestDeck.Server.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+// Locate wwwroot directory robustly
+static string ResolveWebRoot()
+{
+    var candidates = new[]
+    {
+        Path.Combine(AppContext.BaseDirectory, "wwwroot"),
+        Path.Combine(Directory.GetCurrentDirectory(), "src", "NestDeck.Server", "wwwroot"),
+        Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"),
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "NestDeck.Server", "wwwroot")),
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "src", "NestDeck.Server", "wwwroot"))
+    };
+
+    foreach (var path in candidates)
+    {
+        if (Directory.Exists(path) && File.Exists(Path.Combine(path, "editor", "index.html")))
+        {
+            return path;
+        }
+    }
+
+    return Path.Combine(AppContext.BaseDirectory, "wwwroot");
+}
+
+var webRoot = ResolveWebRoot();
+Console.WriteLine($"[WebRoot Path] Resolved static web directory: {webRoot}");
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    WebRootPath = webRoot
+});
 
 // Configure Kestrel to listen on all interfaces at port 5200
 builder.WebHost.ConfigureKestrel(options =>
@@ -28,15 +59,49 @@ var app = builder.Build();
 
 // Enable WebSockets & Static Files
 app.UseWebSockets();
-app.UseDefaultFiles(new DefaultFilesOptions
+
+if (Directory.Exists(webRoot))
 {
-    DefaultFileNames = new List<string> { "index.html" }
-});
-app.UseStaticFiles();
+    var fileProvider = new PhysicalFileProvider(webRoot);
+    app.UseDefaultFiles(new DefaultFilesOptions
+    {
+        FileProvider = fileProvider,
+        DefaultFileNames = new List<string> { "index.html" }
+    });
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = fileProvider
+    });
+}
+else
+{
+    Console.WriteLine($"[Warning] WebRoot directory does not exist: {webRoot}");
+}
 
 // Start Cast Discovery
 var discovery = app.Services.GetRequiredService<ICastDiscoveryService>();
 discovery.StartDiscovery();
+
+// -------------------------------------------------------------
+// Direct Routes for Clean URLs (/editor, /deck, /cast-receiver)
+// -------------------------------------------------------------
+app.MapGet("/editor", () =>
+{
+    var path = Path.Combine(webRoot, "editor", "index.html");
+    return File.Exists(path) ? Results.File(path, "text/html") : Results.NotFound("editor/index.html not found");
+});
+
+app.MapGet("/deck", () =>
+{
+    var path = Path.Combine(webRoot, "deck", "index.html");
+    return File.Exists(path) ? Results.File(path, "text/html") : Results.NotFound("deck/index.html not found");
+});
+
+app.MapGet("/cast-receiver", () =>
+{
+    var path = Path.Combine(webRoot, "cast-receiver", "index.html");
+    return File.Exists(path) ? Results.File(path, "text/html") : Results.NotFound("cast-receiver/index.html not found");
+});
 
 // -------------------------------------------------------------
 // REST API: Decks
@@ -180,8 +245,8 @@ app.Map("/ws", async context =>
     }
 });
 
-// Redirect root to /editor/
-app.MapGet("/", () => Results.Redirect("/editor/"));
+// Redirect root to /editor
+app.MapGet("/", () => Results.Redirect("/editor"));
 
 Console.WriteLine("==================================================================");
 Console.WriteLine(" 🎛️  NestDeck V3 Server running locally at:");
