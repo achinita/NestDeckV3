@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NestDeck Cast Receiver</title>
+  <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    * { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+    body { background-color: #0b0c10; color: #fff; overflow: hidden; margin: 0; }
+    .deck-btn:active { transform: scale(0.92); filter: brightness(1.3); }
+  </style>
+</head>
+<body class="w-screen h-screen flex flex-col p-3 box-border">
+
+  <header class="flex items-center justify-between px-2 pb-2 text-xs text-gray-400">
+    <div class="flex items-center space-x-2">
+      <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+      <span id="deckName" class="font-bold text-gray-200">NestDeck</span>
+    </div>
+    <span class="text-xs bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/30">Google Nest Hub</span>
+  </header>
+
+  <main id="touchGrid" class="flex-1 grid grid-cols-5 grid-rows-3 gap-2.5 w-full h-full">
+    <!-- Populated dynamically via Cast Channel -->
+  </main>
+
+  <script>
+    const CUSTOM_CHANNEL = 'urn:x-cast:com.nestdeck.v3';
+    let castContext = null;
+    let activeDeck = null;
+
+    try {
+      castContext = cast.framework.CastReceiverContext.getInstance();
+
+      // Listen on custom namespace
+      castContext.addCustomMessageListener(CUSTOM_CHANNEL, (event) => {
+        const msg = event.data;
+        if (msg.type === 'SetDeck' && msg.deck) {
+          activeDeck = msg.deck;
+          renderTouchGrid();
+        }
+      });
+
+      castContext.start();
+    } catch (e) {
+      console.log('Running outside Cast environment or standalone');
+    }
+
+    // Fallback: If standalone, load from API
+    if (!activeDeck) {
+      fetch('/api/decks').then(r => r.json()).then(decks => {
+        if (decks.length > 0) {
+          activeDeck = decks[0];
+          renderTouchGrid();
+        }
+      });
+    }
+
+    function renderTouchGrid() {
+      if (!activeDeck || !activeDeck.pages || activeDeck.pages.length === 0) return;
+      const page = activeDeck.pages[0];
+      const grid = document.getElementById('touchGrid');
+      grid.innerHTML = '';
+      document.getElementById('deckName').textContent = activeDeck.metadata.name;
+
+      const itemMap = {};
+      page.items.forEach(item => {
+        itemMap[`${item.position.col}_${item.position.row}`] = item;
+      });
+
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 5; c++) {
+          const item = itemMap[`${c}_${r}`];
+          const btn = document.createElement('div');
+
+          if (item) {
+            btn.className = 'deck-btn rounded-2xl p-2 flex flex-col items-center justify-center cursor-pointer shadow-lg border border-white/5 relative overflow-hidden transition';
+            btn.style.backgroundColor = item.display?.backgroundColor || '#1b1c24';
+
+            const iconName = item.display?.icon?.name || 'circle';
+            const iconColor = item.display?.icon?.color || '#ffffff';
+
+            btn.innerHTML = `
+              <div class="mb-2 text-3xl flex items-center justify-center" style="color: ${iconColor};">
+                <i data-lucide="${iconName}" class="w-8 h-8"></i>
+              </div>
+              <span class="text-xs font-bold text-white tracking-wide text-center leading-tight truncate w-full px-1">${item.display?.title || ''}</span>
+              ${item.display?.subtitle ? `<span class="text-[10px] text-gray-400 font-medium tracking-tight truncate w-full text-center mt-0.5">${item.display.subtitle}</span>` : ''}
+            `;
+
+            btn.onclick = () => {
+              if (castContext) {
+                castContext.sendCustomMessage(CUSTOM_CHANNEL, undefined, {
+                  type: 'ButtonTap',
+                  itemId: item.id,
+                  actions: item.triggers?.onTap || []
+                });
+              } else {
+                fetch(`/api/items/${item.id}/tap`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(item.triggers?.onTap || [])
+                });
+              }
+            };
+          } else {
+            btn.className = 'rounded-2xl bg-white/[0.02] border border-white/[0.03]';
+          }
+
+          grid.appendChild(btn);
+        }
+      }
+
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+  </script>
+</body>
+</html>
