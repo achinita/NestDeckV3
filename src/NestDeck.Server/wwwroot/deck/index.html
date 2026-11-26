@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>NestDeck Touch</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    * {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    body {
+      background-color: #0b0c10;
+      color: #fff;
+      overflow: hidden;
+    }
+    .deck-btn {
+      touch-action: manipulation;
+      transition: all 0.1s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .deck-btn:active {
+      transform: scale(0.92);
+      filter: brightness(1.3);
+    }
+  </style>
+</head>
+<body class="w-screen h-screen flex flex-col p-3 box-border bg-[#0a0b0e]">
+
+  <!-- Top Status Bar -->
+  <header class="flex items-center justify-between px-2 pb-2 text-xs text-gray-400 select-none">
+    <div class="flex items-center space-x-2">
+      <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" id="statusDot"></span>
+      <span id="deckName" class="font-bold text-gray-200">NestDeck</span>
+    </div>
+    <div class="flex items-center space-x-3">
+      <span id="clock" class="font-mono text-gray-300 font-semibold">12:00</span>
+      <button id="btnFullscreen" class="text-gray-400 hover:text-white">⛶</button>
+    </div>
+  </header>
+
+  <!-- Dynamic 5x3 Grid -->
+  <main id="touchGrid" class="flex-1 grid grid-cols-5 grid-rows-3 gap-2.5 w-full h-full">
+    <!-- Populated dynamically -->
+  </main>
+
+  <script>
+    let activeDeck = null;
+    let ws = null;
+
+    // Clock
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('clock').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Fullscreen toggle
+    document.getElementById('btnFullscreen').onclick = () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+
+    // Load Deck from server
+    async function initDeck() {
+      try {
+        const res = await fetch('/api/decks');
+        const decks = await res.json();
+        if (decks.length > 0) {
+          activeDeck = decks[0];
+          document.getElementById('deckName').textContent = activeDeck.metadata.name;
+          renderTouchGrid();
+        }
+      } catch (err) {
+        console.error('Failed to load deck:', err);
+      }
+    }
+
+    function renderTouchGrid() {
+      if (!activeDeck || !activeDeck.pages || activeDeck.pages.length === 0) return;
+      const page = activeDeck.pages[0];
+      const grid = document.getElementById('touchGrid');
+      grid.innerHTML = '';
+
+      const itemMap = {};
+      page.items.forEach(item => {
+        itemMap[`${item.position.col}_${item.position.row}`] = item;
+      });
+
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 5; c++) {
+          const item = itemMap[`${c}_${r}`];
+          const btn = document.createElement('div');
+
+          if (item) {
+            btn.className = 'deck-btn rounded-2xl p-2 flex flex-col items-center justify-center cursor-pointer shadow-lg border border-white/5 relative overflow-hidden';
+            btn.style.backgroundColor = item.display?.backgroundColor || '#1b1c24';
+
+            const iconName = item.display?.icon?.name || 'circle';
+            const iconColor = item.display?.icon?.color || '#ffffff';
+
+            btn.innerHTML = `
+              <div class="mb-2 text-3xl flex items-center justify-center" style="color: ${iconColor};">
+                <i data-lucide="${iconName}" class="w-8 h-8"></i>
+              </div>
+              <span class="text-xs font-bold text-white tracking-wide text-center leading-tight truncate w-full px-1">${item.display?.title || ''}</span>
+              ${item.display?.subtitle ? `<span class="text-[10px] text-gray-400 font-medium tracking-tight truncate w-full text-center mt-0.5">${item.display.subtitle}</span>` : ''}
+            `;
+
+            btn.addEventListener('pointerdown', (e) => {
+              triggerItem(item);
+            });
+          } else {
+            btn.className = 'rounded-2xl bg-white/[0.02] border border-white/[0.03]';
+          }
+
+          grid.appendChild(btn);
+        }
+      }
+
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+
+    async function triggerItem(item) {
+      // Haptic feedback if supported (e.g. mobile)
+      if (navigator.vibrate) {
+        navigator.vibrate(25);
+      }
+
+      try {
+        await fetch(`/api/items/${item.id}/tap`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item.triggers?.onTap || [])
+        });
+      } catch (err) {
+        console.error('Trigger error:', err);
+      }
+    }
+
+    // Connect WebSocket
+    function connectWs() {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      ws.onopen = () => {
+        document.getElementById('statusDot').className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+      };
+
+      ws.onclose = () => {
+        document.getElementById('statusDot').className = 'w-2 h-2 rounded-full bg-rose-500';
+        setTimeout(connectWs, 3000);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'deck_updated') {
+            initDeck();
+          }
+        } catch (e) {}
+      };
+    }
+
+    initDeck();
+    connectWs();
+  </script>
+</body>
+</html>

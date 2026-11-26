@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NestDeck V3 Editor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: '#6366f1',
+            darkBg: '#0f1015',
+            darkCard: '#181920',
+            darkBorder: '#282a36'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background-color: #0d0e12; color: #f3f4f6; }
+    .grid-cell { aspect-ratio: 16 / 10; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans">
+
+  <!-- Top Navbar -->
+  <header class="bg-darkCard border-b border-darkBorder px-6 py-3.5 flex items-center justify-between shadow-md">
+    <div class="flex items-center space-x-3">
+      <div class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-lg text-white shadow">
+        🎛️
+      </div>
+      <div>
+        <h1 class="text-base font-bold tracking-tight text-white flex items-center gap-2">
+          NestDeck <span class="text-xs bg-indigo-500/20 text-indigo-400 px-2 py-0.5 rounded border border-indigo-500/30">V3</span>
+        </h1>
+        <p class="text-xs text-gray-400">Offline Local Controller</p>
+      </div>
+    </div>
+
+    <!-- Active Deck & Cast Device Controls -->
+    <div class="flex items-center space-x-3">
+      <!-- Deck Selector -->
+      <div class="flex items-center space-x-2 bg-darkBg px-3 py-1.5 rounded-lg border border-darkBorder">
+        <span class="text-xs text-gray-400">Deck:</span>
+        <select id="deckSelector" class="bg-transparent text-sm font-medium text-white focus:outline-none cursor-pointer">
+          <option value="">Loading decks...</option>
+        </select>
+        <button id="btnNewDeck" title="New Deck" class="text-gray-400 hover:text-white text-xs px-1.5 py-0.5 rounded bg-gray-800 hover:bg-gray-700">+</button>
+      </div>
+
+      <!-- Cast Device Status -->
+      <div class="flex items-center space-x-2 bg-darkBg px-3 py-1.5 rounded-lg border border-darkBorder">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <select id="castDeviceSelector" class="bg-transparent text-xs text-gray-300 focus:outline-none cursor-pointer">
+          <option value="">Searching for Nest Hub...</option>
+        </select>
+        <button id="btnConnectCast" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium transition">
+          Cast
+        </button>
+      </div>
+
+      <!-- Web Remote Button -->
+      <a href="/deck" target="_blank" class="text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 px-3 py-1.5 rounded-lg font-medium flex items-center gap-1.5 transition">
+        <span>📱 Open Touch Deck</span>
+      </a>
+
+      <!-- Import V2 Button -->
+      <button id="btnImportV2" class="text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 px-3 py-1.5 rounded-lg font-medium transition">
+        📥 Import V2
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Work Area -->
+  <main class="flex-1 flex overflow-hidden">
+    
+    <!-- Left: Canvas Area (Google Nest Hub 7" Aspect Ratio) -->
+    <div class="flex-1 p-6 flex flex-col items-center justify-center overflow-auto bg-[#0a0b0e]">
+      
+      <!-- Device Canvas Frame -->
+      <div class="w-full max-w-4xl bg-darkCard border border-darkBorder rounded-2xl p-5 shadow-2xl flex flex-col">
+        <!-- Frame Bar -->
+        <div class="flex items-center justify-between pb-4 border-b border-darkBorder mb-4 text-xs text-gray-400">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-gray-300" id="currentDeckTitle">Quick Controls</span>
+            <span>•</span>
+            <span id="currentGridSize">5 × 3 Grid</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btnSaveDeck" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1 rounded text-xs transition shadow flex items-center gap-1">
+              💾 Save Deck
+            </button>
+          </div>
+        </div>
+
+        <!-- 5x3 Grid Canvas -->
+        <div id="deckGrid" class="grid grid-cols-5 gap-3 w-full">
+          <!-- Dynamically populated buttons -->
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- Right: Property Inspector Panel -->
+    <aside class="w-80 bg-darkCard border-l border-darkBorder p-5 overflow-y-auto flex flex-col">
+      <div class="pb-3 border-b border-darkBorder mb-4 flex items-center justify-between">
+        <h2 class="text-sm font-bold text-white uppercase tracking-wider">Button Inspector</h2>
+        <span id="inspectorPosition" class="text-xs text-indigo-400 font-mono">Select a button</span>
+      </div>
+
+      <div id="inspectorContent" class="space-y-4">
+        <p class="text-xs text-gray-500 italic">Click on any button in the grid to inspect and customize its icon, actions, and appearance.</p>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- V2 Import Modal -->
+  <div id="modalImportV2" class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 hidden z-50">
+    <div class="bg-darkCard border border-darkBorder rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 class="text-base font-bold text-white">Import NestDeck V2 Deck</h3>
+        <button id="btnCloseImport" class="text-gray-400 hover:text-white">&times;</button>
+      </div>
+      <p class="text-xs text-gray-400">Paste your legacy V2 Deck JSON export or button actions below to automatically convert them to V3:</p>
+      <textarea id="txtV2Json" rows="6" class="w-full bg-darkBg border border-darkBorder rounded p-2.5 text-xs font-mono text-gray-200 focus:outline-none focus:border-indigo-500" placeholder='{"Name":"My Old Deck","Buttons":[...]}'></textarea>
+      <div class="flex justify-end gap-2">
+        <button id="btnDoImport" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-4 py-2 rounded transition">Convert & Import</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/editor/editor.js"></script>
+</body>
+</html>

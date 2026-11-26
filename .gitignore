@@ -1,0 +1,36 @@
+# Local Reference Code
+SharkDeckV2/
+
+# Build and Output Folders
+bin/
+obj/
+out/
+dist/
+build/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE and Editor Folders
+.vs/
+.idea/
+.vscode/
+*.swp
+*~
+
+# Logs and databases
+*.log
+*.sqlite
+*.db
+
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Node / Web dependencies (when editor frontend is added)
+node_modules/
+.npm/
+
+# Package archives
+*.nupkg
