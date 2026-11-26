@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NestDeck.Core\NestDeck.Core.csproj" />
     <ProjectReference Include="..\..\src\NestDeck.Platform\NestDeck.Platform.csproj" />
+    <ProjectReference Include="..\..\src\NestDeck.Cast\NestDeck.Cast.csproj" />
   </ItemGroup>
 
 </Project>

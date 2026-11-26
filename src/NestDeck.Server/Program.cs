@@ -174,7 +174,8 @@ app.MapGet("/api/devices", (ICastDiscoveryService disc, ICastConnectionManager m
     {
         devices = disc.DiscoveredDevices,
         isConnected = mgr.IsConnected,
-        activeDevice = mgr.ActiveDevice
+        activeDevice = mgr.ActiveDevice,
+        runningAppId = mgr.RunningAppId
     });
 });
 
@@ -184,7 +185,7 @@ app.MapPost("/api/devices/connect", async (CastDevice device, ICastConnectionMan
     var success = await mgr.ConnectAsync(device);
     if (success)
     {
-        logSvc.Log("SUCCESS", "Cast", $"Connected to {device.Name} ({device.Model}) successfully!");
+        logSvc.Log("SUCCESS", "Cast", $"Connected to {device.Name} ({device.Model}) and launched app {mgr.RunningAppId}!");
     }
     else
     {

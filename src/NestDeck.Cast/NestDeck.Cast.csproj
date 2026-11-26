@@ -5,6 +5,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Sharpcaster" Version="3.0.0" />
     <PackageReference Include="Tmds.MDns" Version="0.10.1" />
   </ItemGroup>
 
