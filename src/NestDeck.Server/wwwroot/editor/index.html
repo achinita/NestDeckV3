@@ -24,12 +24,14 @@
   <style>
     body { background-color: #0d0e12; color: #f3f4f6; }
     .grid-cell { aspect-ratio: 16 / 10; }
+    #logEntries::-webkit-scrollbar { width: 6px; }
+    #logEntries::-webkit-scrollbar-thumb { background: #282a36; border-radius: 3px; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans">
 
   <!-- Top Navbar -->
-  <header class="bg-darkCard border-b border-darkBorder px-6 py-3.5 flex items-center justify-between shadow-md">
+  <header class="bg-darkCard border-b border-darkBorder px-6 py-3.5 flex items-center justify-between shadow-md z-10">
     <div class="flex items-center space-x-3">
       <div class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-lg text-white shadow">
         🎛️
@@ -55,29 +57,34 @@
 
       <!-- Cast Device Status -->
       <div class="flex items-center space-x-2 bg-darkBg px-3 py-1.5 rounded-lg border border-darkBorder">
-        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        <select id="castDeviceSelector" class="bg-transparent text-xs text-gray-300 focus:outline-none cursor-pointer">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" id="castStatusDot"></span>
+        <select id="castDeviceSelector" class="bg-transparent text-xs text-gray-300 focus:outline-none cursor-pointer max-w-[200px] truncate">
           <option value="">Searching for Nest Hub...</option>
         </select>
-        <button id="btnConnectCast" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium transition">
-          Cast
+        <button id="btnConnectCast" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium transition flex items-center gap-1">
+          <span>Cast</span>
         </button>
       </div>
 
       <!-- Web Remote Button -->
       <a href="/deck" target="_blank" class="text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 px-3 py-1.5 rounded-lg font-medium flex items-center gap-1.5 transition">
-        <span>📱 Open Touch Deck</span>
+        <span>📱 Touch Deck</span>
       </a>
 
       <!-- Import V2 Button -->
       <button id="btnImportV2" class="text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 px-3 py-1.5 rounded-lg font-medium transition">
         📥 Import V2
       </button>
+
+      <!-- Toggle Logs Button -->
+      <button id="btnToggleLogs" class="text-xs bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-500/30 px-2.5 py-1.5 rounded-lg font-medium transition flex items-center gap-1">
+        📋 Logs (<span id="logBadge">0</span>)
+      </button>
     </div>
   </header>
 
   <!-- Main Work Area -->
-  <main class="flex-1 flex overflow-hidden">
+  <main class="flex-1 flex overflow-hidden relative">
     
     <!-- Left: Canvas Area (Google Nest Hub 7" Aspect Ratio) -->
     <div class="flex-1 p-6 flex flex-col items-center justify-center overflow-auto bg-[#0a0b0e]">
@@ -118,6 +125,24 @@
         <p class="text-xs text-gray-500 italic">Click on any button in the grid to inspect and customize its icon, actions, and appearance.</p>
       </div>
     </aside>
+
+    <!-- Bottom Collapsible Log Drawer -->
+    <div id="logDrawer" class="absolute bottom-0 left-0 right-0 bg-[#12131a] border-t border-darkBorder shadow-2xl transition-all duration-300 z-20 flex flex-col h-48">
+      <div class="bg-darkCard px-4 py-2 border-b border-darkBorder flex items-center justify-between text-xs text-gray-300 select-none">
+        <div class="flex items-center space-x-2 font-mono">
+          <span class="text-indigo-400 font-bold flex items-center gap-1">📋 Live Activity & Cast Logs</span>
+          <span class="text-gray-500">•</span>
+          <span class="text-emerald-400" id="logSubtext">Real-time telemetry</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <button id="btnClearLogs" class="text-gray-400 hover:text-white px-2 py-0.5 rounded bg-darkBg border border-darkBorder text-[11px]">Clear</button>
+          <button id="btnCloseLogs" class="text-gray-400 hover:text-white text-sm px-1.5">&times;</button>
+        </div>
+      </div>
+      <div id="logEntries" class="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-1">
+        <!-- Dynamically populated log entries -->
+      </div>
+    </div>
 
   </main>
 

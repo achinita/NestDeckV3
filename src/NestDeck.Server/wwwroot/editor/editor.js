@@ -1,20 +1,206 @@
 let currentDeck = null;
 let selectedItem = null;
 let allDecks = [];
+let discoveredDevices = [];
+let isCastConnected = false;
+let activeCastDevice = null;
+let selectedCastDeviceAddress = localStorage.getItem('nestdeck_selected_cast_device') || '';
+let ws = null;
+let totalLogCount = 0;
 
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
+  setupLogsDrawer();
+  connectWebSocket();
+  await loadInitialLogs();
   await loadDecks();
   await loadCastDevices();
   setupEventListeners();
-  setInterval(loadCastDevices, 5000);
+  setInterval(loadCastDevices, 4000);
 });
 
+// -------------------------------------------------------------
+// Logging Subsystem
+// -------------------------------------------------------------
+function setupLogsDrawer() {
+  const drawer = document.getElementById('logDrawer');
+  const btnToggle = document.getElementById('btnToggleLogs');
+  const btnClose = document.getElementById('btnCloseLogs');
+  const btnClear = document.getElementById('btnClearLogs');
+
+  btnToggle.onclick = () => {
+    drawer.classList.toggle('hidden');
+  };
+
+  btnClose.onclick = () => {
+    drawer.classList.add('hidden');
+  };
+
+  btnClear.onclick = () => {
+    document.getElementById('logEntries').innerHTML = '';
+    totalLogCount = 0;
+    document.getElementById('logBadge').textContent = '0';
+  };
+}
+
+async function loadInitialLogs() {
+  try {
+    const res = await fetch('/api/logs');
+    const logs = await res.json();
+    logs.forEach(appendLogEntry);
+  } catch (e) {
+    console.error('Failed to load logs:', e);
+  }
+}
+
+function appendLogEntry(entry) {
+  const container = document.getElementById('logEntries');
+  if (!container) return;
+
+  totalLogCount++;
+  document.getElementById('logBadge').textContent = totalLogCount;
+
+  const timeStr = entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
+  const div = document.createElement('div');
+  div.className = 'flex items-start space-x-2 leading-relaxed';
+
+  let colorClass = 'text-gray-300';
+  let badgeClass = 'bg-gray-800 text-gray-300';
+
+  if (entry.level === 'SUCCESS') {
+    colorClass = 'text-emerald-400';
+    badgeClass = 'bg-emerald-950 text-emerald-400 border border-emerald-800/50';
+  } else if (entry.level === 'WARN') {
+    colorClass = 'text-amber-400';
+    badgeClass = 'bg-amber-950 text-amber-400 border border-amber-800/50';
+  } else if (entry.level === 'ERROR') {
+    colorClass = 'text-rose-400 font-semibold';
+    badgeClass = 'bg-rose-950 text-rose-400 border border-rose-800/50';
+  } else if (entry.level === 'INFO') {
+    badgeClass = 'bg-indigo-950 text-indigo-300 border border-indigo-800/50';
+  }
+
+  div.innerHTML = `
+    <span class="text-gray-600 text-[10px] select-none pt-0.5">${timeStr}</span>
+    <span class="text-[10px] px-1.5 py-0.2 rounded font-mono ${badgeClass}">${entry.category || 'App'}</span>
+    <span class="${colorClass} flex-1 break-all">${escapeHtml(entry.message)}</span>
+  `;
+
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function logLocal(level, category, message) {
+  appendLogEntry({
+    level,
+    category,
+    timestamp: new Date().toISOString(),
+    message
+  });
+}
+
+// -------------------------------------------------------------
+// WebSocket Real-time Feed
+// -------------------------------------------------------------
+function connectWebSocket() {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+  ws.onopen = () => {
+    logLocal('SUCCESS', 'WebSocket', 'Connected to NestDeck Core Engine');
+  };
+
+  ws.onclose = () => {
+    logLocal('WARN', 'WebSocket', 'Disconnected from engine. Retrying in 3s...');
+    setTimeout(connectWebSocket, 3000);
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'log' && msg.entry) {
+        appendLogEntry(msg.entry);
+      } else if (msg.type === 'deck_updated') {
+        loadDecks();
+      }
+    } catch (e) {}
+  };
+}
+
+// -------------------------------------------------------------
+// Cast Devices Management (Reverting bug fixed!)
+// -------------------------------------------------------------
+async function loadCastDevices() {
+  try {
+    const res = await fetch('/api/devices');
+    const data = await res.json();
+    discoveredDevices = data.devices || [];
+    isCastConnected = data.isConnected;
+    activeCastDevice = data.activeDevice;
+
+    const selector = document.getElementById('castDeviceSelector');
+    const previousSelection = selector.value || selectedCastDeviceAddress;
+
+    // Check if options actually changed to prevent DOM thrashing
+    const currentOptions = Array.from(selector.options).map(o => o.value).join(',');
+    const newOptions = discoveredDevices.map(d => d.ipAddress).join(',');
+
+    if (currentOptions !== newOptions) {
+      selector.innerHTML = '';
+
+      if (discoveredDevices.length === 0) {
+        selector.innerHTML = '<option value="">Searching for Nest Hub...</option>';
+      } else {
+        discoveredDevices.forEach(dev => {
+          const opt = document.createElement('option');
+          opt.value = dev.ipAddress;
+          opt.textContent = `${dev.name} (${dev.ipAddress})`;
+          selector.appendChild(opt);
+        });
+      }
+
+      // Restore user selection
+      if (previousSelection && discoveredDevices.some(d => d.ipAddress === previousSelection)) {
+        selector.value = previousSelection;
+      } else if (discoveredDevices.length > 0 && !selectedCastDeviceAddress) {
+        selector.selectedIndex = 0;
+        selectedCastDeviceAddress = selector.value;
+      }
+    }
+
+    // Update connection button state
+    const btn = document.getElementById('btnConnectCast');
+    const dot = document.getElementById('castStatusDot');
+
+    if (isCastConnected && activeCastDevice) {
+      btn.innerHTML = '<span>Disconnect</span>';
+      btn.className = 'text-xs bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 rounded font-medium transition';
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-emerald-500/50';
+    } else {
+      btn.innerHTML = '<span>Cast</span>';
+      btn.className = 'text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium transition';
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+    }
+
+  } catch (err) {
+    console.error('Device scan error:', err);
+  }
+}
+
+// -------------------------------------------------------------
+// Decks Management & Canvas Render
+// -------------------------------------------------------------
 async function loadDecks() {
   try {
     const res = await fetch('/api/decks');
     allDecks = await res.json();
     const selector = document.getElementById('deckSelector');
+    const prevDeckId = selector.value;
     selector.innerHTML = '';
 
     allDecks.forEach(d => {
@@ -24,43 +210,16 @@ async function loadDecks() {
       selector.appendChild(opt);
     });
 
-    if (allDecks.length > 0) {
+    if (prevDeckId && allDecks.some(d => d.metadata.id === prevDeckId)) {
+      selector.value = prevDeckId;
+      currentDeck = allDecks.find(d => d.metadata.id === prevDeckId);
+    } else if (allDecks.length > 0) {
       currentDeck = allDecks[0];
-      renderDeck();
     }
+
+    renderDeck();
   } catch (err) {
     console.error('Failed to load decks:', err);
-  }
-}
-
-async function loadCastDevices() {
-  try {
-    const res = await fetch('/api/devices');
-    const data = await res.json();
-    const selector = document.getElementById('castDeviceSelector');
-    selector.innerHTML = '';
-
-    if (data.devices.length === 0) {
-      selector.innerHTML = '<option value="">Searching for Nest Hub...</option>';
-    } else {
-      data.devices.forEach(dev => {
-        const opt = document.createElement('option');
-        opt.value = dev.ipAddress;
-        opt.textContent = `${dev.name} (${dev.ipAddress})`;
-        selector.appendChild(opt);
-      });
-    }
-
-    const btn = document.getElementById('btnConnectCast');
-    if (data.isConnected && data.activeDevice) {
-      btn.textContent = 'Disconnect';
-      btn.className = 'text-xs bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 rounded font-medium transition';
-    } else {
-      btn.textContent = 'Cast';
-      btn.className = 'text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium transition';
-    }
-  } catch (err) {
-    console.error('Device scan error:', err);
   }
 }
 
@@ -277,23 +436,78 @@ function createItemAt(col, row) {
 
 async function testAction(action) {
   try {
+    logLocal('INFO', 'Test', `Testing action: ${action.type}`);
     await fetch('/api/actions/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(action)
     });
   } catch (err) {
-    console.error('Test action error:', err);
+    logLocal('ERROR', 'Test', `Test action failed: ${err.message}`);
   }
 }
 
+// -------------------------------------------------------------
+// Event Listeners Setup
+// -------------------------------------------------------------
 function setupEventListeners() {
+  // Deck Selector
   document.getElementById('deckSelector').onchange = (e) => {
     currentDeck = allDecks.find(d => d.metadata.id === e.target.value);
     selectedItem = null;
     renderDeck();
   };
 
+  // Cast Device Selector - Persist User Choice
+  document.getElementById('castDeviceSelector').onchange = (e) => {
+    selectedCastDeviceAddress = e.target.value;
+    localStorage.setItem('nestdeck_selected_cast_device', selectedCastDeviceAddress);
+    const selectedText = e.target.options[e.target.selectedIndex]?.text;
+    logLocal('INFO', 'Selection', `Target device set to: ${selectedText}`);
+  };
+
+  // Connect/Disconnect Cast Button
+  document.getElementById('btnConnectCast').onclick = async () => {
+    const selector = document.getElementById('castDeviceSelector');
+    const selectedIp = selector.value || selectedCastDeviceAddress;
+
+    if (!selectedIp) {
+      logLocal('WARN', 'Cast', 'Please select a Cast device first.');
+      return;
+    }
+
+    const device = discoveredDevices.find(d => d.ipAddress === selectedIp);
+    if (!device) {
+      logLocal('ERROR', 'Cast', `Device at ${selectedIp} is not in the active discovery list.`);
+      return;
+    }
+
+    if (isCastConnected) {
+      logLocal('INFO', 'Cast', `Disconnecting from ${device.name}...`);
+      await fetch('/api/devices/disconnect', { method: 'POST' });
+      await loadCastDevices();
+    } else {
+      logLocal('INFO', 'Cast', `Connecting to ${device.name} (${device.ipAddress}:${device.port})...`);
+      try {
+        const res = await fetch('/api/devices/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(device)
+        });
+        const result = await res.json();
+        if (result.success) {
+          logLocal('SUCCESS', 'Cast', `Successfully connected to ${device.name}!`);
+        } else {
+          logLocal('ERROR', 'Cast', `Failed to connect to ${device.name}.`);
+        }
+      } catch (err) {
+        logLocal('ERROR', 'Cast', `Connection exception: ${err.message}`);
+      }
+      await loadCastDevices();
+    }
+  };
+
+  // Save Deck Button
   document.getElementById('btnSaveDeck').onclick = async () => {
     if (!currentDeck) return;
     try {
@@ -303,13 +517,14 @@ function setupEventListeners() {
         body: JSON.stringify(currentDeck)
       });
       const saved = await res.json();
-      alert(`Deck '${saved.metadata.name}' saved locally!`);
+      logLocal('SUCCESS', 'Deck', `Deck '${saved.metadata.name}' saved!`);
       await loadDecks();
     } catch (err) {
-      alert('Save failed: ' + err.message);
+      logLocal('ERROR', 'Deck', `Save failed: ${err.message}`);
     }
   };
 
+  // New Deck Button
   document.getElementById('btnNewDeck').onclick = async () => {
     const name = prompt('Enter new Deck name:');
     if (!name) return;
@@ -324,6 +539,7 @@ function setupEventListeners() {
     renderDeck();
   };
 
+  // Import V2 Modal
   document.getElementById('btnImportV2').onclick = () => {
     document.getElementById('modalImportV2').classList.remove('hidden');
   };
@@ -347,9 +563,9 @@ function setupEventListeners() {
       currentDeck = importedDeck;
       document.getElementById('modalImportV2').classList.add('hidden');
       renderDeck();
-      alert(`Imported V2 deck '${importedDeck.metadata.name}' with ${importedDeck.pages[0].items.length} buttons!`);
+      logLocal('SUCCESS', 'Migration', `Imported V2 deck '${importedDeck.metadata.name}'!`);
     } catch (err) {
-      alert('V2 Import error: ' + err.message);
+      logLocal('ERROR', 'Migration', `V2 Import error: ${err.message}`);
     }
   };
 }

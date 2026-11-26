@@ -54,8 +54,12 @@ builder.Services.AddSingleton<IPlatformService, PlatformService>();
 builder.Services.AddSingleton<ICastDiscoveryService, CastDiscoveryService>();
 builder.Services.AddSingleton<ICastConnectionManager, CastConnectionManager>();
 builder.Services.AddSingleton<WebSocketSessionManager>();
+builder.Services.AddSingleton<ILogService, LogService>();
 
 var app = builder.Build();
+
+var logger = app.Services.GetRequiredService<ILogService>();
+logger.Log("INFO", "Server", "NestDeck V3 Core Engine initialized");
 
 // Enable WebSockets & Static Files
 app.UseWebSockets();
@@ -75,12 +79,17 @@ if (Directory.Exists(webRoot))
 }
 else
 {
-    Console.WriteLine($"[Warning] WebRoot directory does not exist: {webRoot}");
+    logger.Log("WARN", "Server", $"WebRoot directory does not exist: {webRoot}");
 }
 
 // Start Cast Discovery
 var discovery = app.Services.GetRequiredService<ICastDiscoveryService>();
+discovery.DeviceDiscovered += (sender, device) =>
+{
+    logger.Log("INFO", "Discovery", $"Discovered: {device.Name} ({device.Model}) @ {device.IpAddress}:{device.Port}");
+};
 discovery.StartDiscovery();
+logger.Log("INFO", "Discovery", "mDNS Cast Device Discovery started on _googlecast._tcp");
 
 // -------------------------------------------------------------
 // Direct Routes for Clean URLs (/editor, /deck, /cast-receiver)
@@ -104,6 +113,20 @@ app.MapGet("/cast-receiver", () =>
 });
 
 // -------------------------------------------------------------
+// REST API: Logs
+// -------------------------------------------------------------
+app.MapGet("/api/logs", (ILogService logSvc) =>
+{
+    return Results.Ok(logSvc.GetRecentLogs());
+});
+
+app.MapPost("/api/logs", (LogEntry entry, ILogService logSvc) =>
+{
+    logSvc.Log(entry.Level, entry.Category, entry.Message);
+    return Results.Ok();
+});
+
+// -------------------------------------------------------------
 // REST API: Decks
 // -------------------------------------------------------------
 app.MapGet("/api/decks", async (IDeckStorage storage) =>
@@ -118,24 +141,27 @@ app.MapGet("/api/decks/{id}", async (string id, IDeckStorage storage) =>
     return deck != null ? Results.Ok(deck) : Results.NotFound();
 });
 
-app.MapPost("/api/decks", async (Deck deck, IDeckStorage storage, WebSocketSessionManager ws) =>
+app.MapPost("/api/decks", async (Deck deck, IDeckStorage storage, WebSocketSessionManager ws, ILogService logSvc) =>
 {
     var saved = await storage.SaveDeckAsync(deck);
+    logSvc.Log("SUCCESS", "Deck", $"Saved deck '{saved.Metadata.Name}' (ID: {saved.Metadata.Id})");
     await ws.BroadcastAsync(new { type = "deck_updated", deckId = saved.Metadata.Id });
     return Results.Ok(saved);
 });
 
-app.MapDelete("/api/decks/{id}", async (string id, IDeckStorage storage) =>
+app.MapDelete("/api/decks/{id}", async (string id, IDeckStorage storage, ILogService logSvc) =>
 {
     var deleted = await storage.DeleteDeckAsync(id);
+    if (deleted) logSvc.Log("WARN", "Deck", $"Deleted deck ID {id}");
     return deleted ? Results.Ok() : Results.NotFound();
 });
 
 // V2 Import
-app.MapPost("/api/decks/import/v2", async (V2DeckExport v2Deck, IDeckStorage storage) =>
+app.MapPost("/api/decks/import/v2", async (V2DeckExport v2Deck, IDeckStorage storage, ILogService logSvc) =>
 {
     var converted = V2MigrationService.ConvertV2Deck(v2Deck);
     var saved = await storage.SaveDeckAsync(converted);
+    logSvc.Log("SUCCESS", "Migration", $"Imported legacy V2 deck '{saved.Metadata.Name}' with {saved.Pages.FirstOrDefault()?.Items.Count ?? 0} buttons");
     return Results.Ok(saved);
 });
 
@@ -152,29 +178,42 @@ app.MapGet("/api/devices", (ICastDiscoveryService disc, ICastConnectionManager m
     });
 });
 
-app.MapPost("/api/devices/connect", async (CastDevice device, ICastConnectionManager mgr) =>
+app.MapPost("/api/devices/connect", async (CastDevice device, ICastConnectionManager mgr, ILogService logSvc) =>
 {
+    logSvc.Log("INFO", "Cast", $"Connecting to {device.Name} at {device.IpAddress}:{device.Port}...");
     var success = await mgr.ConnectAsync(device);
+    if (success)
+    {
+        logSvc.Log("SUCCESS", "Cast", $"Connected to {device.Name} ({device.Model}) successfully!");
+    }
+    else
+    {
+        logSvc.Log("ERROR", "Cast", $"Failed to connect to {device.Name}");
+    }
     return Results.Ok(new { success });
 });
 
-app.MapPost("/api/devices/disconnect", async (ICastConnectionManager mgr) =>
+app.MapPost("/api/devices/disconnect", async (ICastConnectionManager mgr, ILogService logSvc) =>
 {
+    var name = mgr.ActiveDevice?.Name ?? "Device";
     await mgr.DisconnectAsync();
+    logSvc.Log("INFO", "Cast", $"Disconnected from {name}.");
     return Results.Ok();
 });
 
 // -------------------------------------------------------------
 // REST API: Action Execution
 // -------------------------------------------------------------
-app.MapPost("/api/actions/execute", async (ActionStep action, IPlatformService platform) =>
+app.MapPost("/api/actions/execute", async (ActionStep action, IPlatformService platform, ILogService logSvc) =>
 {
+    logSvc.Log("INFO", "Action", $"Executing {action.Type}: {action.Data ?? (action.Keys != null ? string.Join("+", action.Keys) : "")}");
     await platform.ExecuteActionAsync(action.Type, action.Data, action.ExtraData, action.Keys, action.DurationMs);
     return Results.Ok(new { success = true });
 });
 
-app.MapPost("/api/items/{id}/tap", async (string id, List<ActionStep> actions, IPlatformService platform) =>
+app.MapPost("/api/items/{id}/tap", async (string id, List<ActionStep> actions, IPlatformService platform, ILogService logSvc) =>
 {
+    logSvc.Log("INFO", "Touch", $"Button tapped (ID: {id}), running {actions.Count} action(s)");
     foreach (var act in actions)
     {
         await platform.ExecuteActionAsync(act.Type, act.Data, act.ExtraData, act.Keys, act.DurationMs);
@@ -192,6 +231,7 @@ app.Map("/ws", async context =>
         using var ws = await context.WebSockets.AcceptWebSocketAsync();
         var wsManager = context.RequestServices.GetRequiredService<WebSocketSessionManager>();
         var platform = context.RequestServices.GetRequiredService<IPlatformService>();
+        var logSvc = context.RequestServices.GetRequiredService<ILogService>();
         var id = Guid.NewGuid().ToString("N");
         wsManager.AddSocket(id, ws);
 
@@ -219,6 +259,7 @@ app.Map("/ws", async context =>
                                 var actions = JsonSerializer.Deserialize<List<ActionStep>>(actionsEl.GetRawText());
                                 if (actions != null)
                                 {
+                                    logSvc.Log("INFO", "Touch WS", $"Touch event received over WebSocket: {actions.Count} actions");
                                     foreach (var a in actions)
                                     {
                                         await platform.ExecuteActionAsync(a.Type, a.Data, a.ExtraData, a.Keys, a.DurationMs);
@@ -229,7 +270,7 @@ app.Map("/ws", async context =>
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[WS Parse Error] {ex.Message}");
+                        logSvc.Log("ERROR", "WS", $"Parse error: {ex.Message}");
                     }
                 }
             }
